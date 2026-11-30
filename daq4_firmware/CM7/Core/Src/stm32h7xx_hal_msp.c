@@ -71,13 +71,13 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
 {
   RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
 
-  if ((hspi->Instance != DAQ_SPI_TC_INSTANCE) && (hspi->Instance != DAQ_SPI_PT_INSTANCE))
+  if ((hspi->Instance != DAQ_SPI_TC_INSTANCE) && (hspi->Instance != DAQ_SPI_LCPT_INSTANCE))
   {
     return;
   }
 
   /* SPI1-3 share one kernel clock. The reset default source is PLL1Q, but the PLLs
-     are off. CKPER defaults to HSI: 64 MHz. TODO(pin map): if the second bus moves
+     are off. CKPER defaults to HSI: 64 MHz. Both buses are SPI1/SPI2. If a bus ever moves
      to SPI4/5/6, it needs its own clock source here. */
   PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_SPI123;
   PeriphClkInitStruct.Spi123ClockSelection = RCC_SPI123CLKSOURCE_CLKP;
@@ -96,10 +96,10 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
   }
   else
   {
-    DAQ_SPI_PT_CLK_ENABLE();
-    daq_spi_pin_init(DAQ_SPI_PT_SCK_PORT, DAQ_SPI_PT_SCK_PIN, DAQ_SPI_PT_AF);
-    daq_spi_pin_init(DAQ_SPI_PT_MISO_PORT, DAQ_SPI_PT_MISO_PIN, DAQ_SPI_PT_AF);
-    daq_spi_pin_init(DAQ_SPI_PT_MOSI_PORT, DAQ_SPI_PT_MOSI_PIN, DAQ_SPI_PT_AF);
+    DAQ_SPI_LCPT_CLK_ENABLE();
+    daq_spi_pin_init(DAQ_SPI_LCPT_SCK_PORT, DAQ_SPI_LCPT_SCK_PIN, DAQ_SPI_LCPT_AF);
+    daq_spi_pin_init(DAQ_SPI_LCPT_MISO_PORT, DAQ_SPI_LCPT_MISO_PIN, DAQ_SPI_LCPT_AF);
+    daq_spi_pin_init(DAQ_SPI_LCPT_MOSI_PORT, DAQ_SPI_LCPT_MOSI_PIN, DAQ_SPI_LCPT_AF);
   }
 }
 

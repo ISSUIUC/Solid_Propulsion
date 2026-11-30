@@ -9,8 +9,8 @@
 
 typedef enum
 {
-  SPI_BUS_DEV_TC_ADC = 0, /* thermocouple ADS7066, SPI1 */
-  SPI_BUS_DEV_PT_ADC,     /* pressure transducer / load cell ADS7066, SPI2 */
+  SPI_BUS_DEV_TC_ADC = 0, /* thermocouple ADS7066: SPI mode 0, 16 MHz */
+  SPI_BUS_DEV_LCPT_ADC,   /* load cell + pressure transducer ADS1235: SPI mode 1, 8 MHz */
   SPI_BUS_DEV_COUNT
 } spi_bus_dev_t;
 

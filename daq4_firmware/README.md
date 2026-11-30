@@ -1,10 +1,10 @@
 # daq4_firmware
 
-STM32H745IIT6 (dual-core, LQFP176) DAQ firmware. Sensor drivers run on the Cortex-M7. The Cortex-M4 project is unchanged.
+STM32H745IIT6 (dual-core, LQFP176) DAQ firmware. Data collection runs on the Cortex-M7. The Cortex-M4 project is unchanged so far.
 
-The CM7 drivers were first written in a separate `DAQfirmware3/` project (now removed) and ported here. This project's CubeMX output was kept as generated. The driver code lives in its own files and inside `USER CODE` blocks.
+The work is tracked in issue #49 (DAQ4 Firmware Implementation) and its sub-issues #50-#56. This project covers part of #51 (Data Collection). The CubeMX output was kept as generated. The driver code lives in its own files and inside `USER CODE` blocks.
 
-**Status: nothing has run on hardware, and the project will not build until the pin map is decided** (see [Before first build](#before-first-build)).
+**Status: builds on both cores; nothing has run on hardware.** The SPI pins come from the schematic. The ADS1235 inputs and gains are still placeholders (see [Pin map](#pin-map)).
 
 ## Board
 
@@ -12,68 +12,98 @@ The CM7 drivers were first written in a separate `DAQfirmware3/` project (now re
 | --- | --- |
 | STM32H745IIT6 | Microcontroller |
 | 8 thermocouple amplifiers | Feed the thermocouple ADC |
-| TI ADS7066IYBHT (SPI1) | Thermocouple ADC: 8 channels, 16 bit |
-| TI ADS7066IYBHT (SPI2) | Pressure transducer / load cell ADC ("ADC 2"): 8 channels, 16 bit |
-| Op amp, precision resistors | Analog front end |
-| 3.3 V external supply | Powers the ADCs. Both use their internal 2.5 V reference, so the input range is 0-2.5 V |
+| TI ADS7066IYBHT (SPI1) | Thermocouple ADC: 8 channels, 16 bit, internal 2.5 V reference (input range 0-2.5 V) |
+| TI ADS1235 (SPI2) | Load cell + pressure transducer ADC: 24 bit, PGA (gain 1/64/128), multiplexed between the two sensors |
 | SD card | Logging (no firmware yet) |
 
-Requirements: 3.3 V logic, at least 500 Hz per channel, target 1 kHz per channel.
+Requirements (issue #49): 3.3 V logic, every channel sampled at 500 Hz.
 
-## Drivers
+The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); its logic supply (DVDD) is 3.3 V. Its START pin must be tied low, RESET high and CLKIN to ground, because the firmware controls it by SPI commands only.
 
-| Files (`CM7/Core/`) | What it does |
+## Data collection (issue #51)
+
+As issue #49 describes, a timer interrupt (TIM6) only raises a flag, and the main loop sleeps in `WFI` until the flag is set.
+
+The timer runs at 1 kHz, twice the sample rate, because one ADS1235 serves two sensors. On each tick the firmware reads the ADS1235 result for one input, then switches to the other input and starts a conversion. Each conversion has the full 1 ms tick to settle. At 2400 SPS with the sinc1 filter it takes 0.841 ms (SBAS824 Table 6), and a build-time check enforces this. On every second tick it also reads all 8 ADS7066 channels and hands out one complete `daq_raw_sample_t`. So all channels are sampled at 500 Hz. Within a sample, the load cell value is 1 ms older than the others.
+
+```c
+typedef struct {
+  uint32_t seq;           // sample number, 500 per second
+  uint16_t tc_raw[8];     // ADS7066 codes
+  int32_t loadcell_raw;   // ADS1235 codes
+  int32_t pressure_raw;
+  uint8_t valid;          // DAQ_VALID_TC / _LOADCELL / _PRESSURE: set when read fresh this sample
+} daq_raw_sample_t;
+```
+
+**Recording:** the start button (PA9) and the stop button (PA10) each raise an interrupt that only sets a request flag, with a 50 ms debounce. Sampling runs all the time, so the ADS1235 alternation stays in step. Samples are handed out only while recording, and `seq` restarts at 0 for each recording. Requests take effect between samples, and stop wins if both were pressed.
+
+`main.c` keeps the latest sample in `daq_latest_sample`. Data processing (#52) and inter-core communication (#53) will take samples from there. The counters in `daq_collect_stats` are for bring-up and the future power-on self-test (#56): samples, overruns, read errors per sensor, the ADS1235 STATUS byte, the longest tick in µs, and each ADC's init result.
+
+## Files (`CM7/Core/`)
+
+| Files | What it does |
 | --- | --- |
-| `Inc/daq_board.h` | Pin map, SPI instances and ADC reference settings. **All placeholders** (`TODO(pin map)`) |
-| `Src/spi_bus.c`, `Inc/spi_bus.h` | Two SPI buses, one ADC each, software chip selects, 16 MHz SCLK, mode 0 |
-| `Src/ads7066.c`, `Inc/ads7066.h` | ADS7066: reset, presence and data-path checks, offset calibration, auto-sequence of AIN0-AIN7, reads all 8 channels |
-| `Src/daq_timing.c`, `Inc/daq_timing.h` | Microsecond delays and the 1 kHz schedule, from the DWT cycle counter |
+| `Inc/daq_board.h` | Pin map, SPI instances, ADC references, ADS1235 inputs and gains. SPI pins from the schematic; ADS1235 inputs and gains are placeholders (`TODO(schematic)`) |
+| `Src/daq_collect.c`, `Inc/daq_collect.h` | Timer tick, sensor read schedule, sample assembly, counters |
+| `Src/ads1235.c`, `Inc/ads1235.h` | ADS1235 driver |
+| `Src/ads7066.c`, `Inc/ads7066.h` | ADS7066 driver |
+| `Src/daq_led.c`, `Inc/daq_led.h` | Status LEDs: green steady when idle, blinking at 1 Hz while recording; red is on if an ADC failed init |
+| `Src/spi_bus.c`, `Inc/spi_bus.h` | Two SPI buses, one ADC each, software chip selects. Mode and clock per device |
+| `Src/daq_timing.c`, `Inc/daq_timing.h` | DWT cycle counter: µs delays and tick timing |
 
-The ADS7066 driver was written from the TI datasheet (SBAS928C, revised September 2023), and the comments cite its sections:
+### ADS1235 driver
+
+Written from the TI datasheet SBAS824 (October 2018); the comments cite its sections.
+- **SPI:** mode 1 at 8 MHz. Its minimum SCLK period is 97 ns, so 16 MHz is too fast. CRC is off. Every command checks that the ADC echoes the command byte, which catches a missing part or a framing error.
+- **Init:** RESET command, then a check that the ID register reads device ID `0xC` and that the STATUS RESET flag is set, which it then clears. It sets pulse (one-shot) conversion, 2400 SPS, sinc1, a 50 µs start delay for PGA settling, and the STATUS byte on every result. Every write is read back to confirm it.
+- **Reads:** `ads1235_start()` writes the gain and input mux only when they change, then sends START. `ads1235_read()` returns `HAL_BUSY` if the STATUS DRDY bit says there is no new data, and `HAL_ERROR` on a PGA or reference alarm, so stale or saturated data are never reported as good.
+- **Reference:** ratiometric (AVDD-AVSS) by default, correct for a sensor excited from the same 5 V.
+- **PGA bypass:** `ADS1235_GAIN_1_BYPASS` for signals measured against ground. In PGA mode both inputs must stay 0.3 V inside the supplies.
+
+### ADS7066 driver
+
+Written from the TI datasheet SBAS928C (September 2023).
 - **Init:** a software reset, then a check that `SYSTEM_STATUS` reads `0x81`. That catches a missing part or a floating MISO line. Next it reads the `0xA5A5` test pattern, which checks the data path, and calibrates the offset. Every configuration write is read back to confirm it.
-- **Reads:** each read is 9 frames of 24 bits. The first frame holds a stale result and is discarded. The next 8 hold one conversion of each channel. Each result carries the 4-bit channel ID, and the driver checks it, so results can't be stored under the wrong channel.
-- **Timing:** there is at least 4 µs (one 250 kSPS cycle) between frames. That lets each conversion (3.2 µs) and the next sample (0.8 µs) finish.
-- **SPI clock:** SCLK is 16 MHz, because 32 MHz would break the 16 ns SDO timing (`tD_CKDO`) in mode 0.
+- **Reads:** 9 frames of 24 bits: the stale first result is discarded, and the next 8 are one conversion per channel. The driver checks each result's channel ID.
+- **SPI:** mode 0 at 16 MHz, because 32 MHz would break the 16 ns SDO timing (`tD_CKDO`).
 
-`main.c` reads both ADCs at 1 kHz into `daq_sample` (`tc_raw[8]`, `pt_raw[8]`) for viewing in a debugger. It also tracks `error_count`, `overrun_count` and `read_us_max`, the longest read of both ADCs. An ADC that fails init is skipped, and its status is in `tc_init_status` / `pt_init_status`.
+## Pin map
 
-All functions block until the transfer finishes (polling, no DMA or interrupts). They return `HAL_StatusTypeDef` and leave their outputs unchanged on failure.
+From the schematic (2026-11-30), set in `CM7/Core/Inc/daq_board.h`:
 
-## Before first build
+| Net | Pin | Peripheral |
+| --- | --- | --- |
+| T_ADC_CS / SCK / MISO / MOSI | PA4 / PA5 / PA6 / PA7 | SPI1 (AF5), CS driven as GPIO |
+| PTLC_ADC_CS / SCK / MISO / MOSI | PB12 / PB13 / PB14 / PB15 | SPI2 (AF5), CS driven as GPIO |
+| LED green / red | PB1 / PB2 | GPIO output (assumed active high, `TODO(schematic)`) |
+| SWDIO / SWCLK | PA13 / PA14 | SWD programming; left at their reset function, never reconfigured |
+| SD_DET | PC7 | GPIO input (M4, #54) |
+| SD_D0 / D1 / D2 / D3 / CLK | PC8 / PC9 / PC10 / PC11 / PC12 | SDMMC1 (M4, #54) |
+| SD_CMD | PD2 | SDMMC1 (M4, #54) |
+| Start / stop button | PA9 / PA10 | EXTI9 / EXTI10 interrupts, internal pull-up, falling edge (assumes the button shorts to GND, `TODO(schematic)`) |
 
-1. Decide the pin map, then set every `TODO(pin map)` in `CM7/Core/Inc/daq_board.h`: both SPI buses, both chip selects, and `DAQ_BOARD_GPIO_CLK_ENABLE()`. Both are placeholders: SPI1 on PA4-PA7 is the CubeMX default, and SPI2 on PB12-PB15 is a guess. `daq4_firmware.ioc` has no SPI pins yet.
-2. Uncomment `DAQ_BOARD_PINS_CONFIRMED`. Until then the build stops with an `#error` on purpose.
-3. Build with `make` from `Makefile/CM7` (needs `arm-none-eabi-gcc`, e.g. `brew install --cask gcc-arm-embedded`).
+ADS1235 wiring: AIN0 and AIN1 are tied to +5 V (excitation), AIN2 is a sensor signal and AIN3 is ground. Still `TODO(schematic)`: which sensor is on AIN2 and where the other one is wired. `DAQ_LC_*` and `DAQ_PT_*` are placeholders until then.
 
-## Changes to existing files
+`DAQ_BOARD_PINS_CONFIRMED` (now 1) is a safety switch. At 0 the firmware still builds, but it never touches the SPI pins, and every sample is marked invalid.
+
+## Building
+
+Needs `arm-none-eabi-gcc` (e.g. `brew install --cask gcc-arm-embedded`). Run `make` in `Makefile/CM7` and in `Makefile/CM4`.
+
+## Changes to generated files
 
 | File | Change | Why |
 | --- | --- | --- |
 | `CM7/Core/Inc/stm32h7xx_hal_conf.h` | Enabled `HAL_SPI_MODULE_ENABLED` | SPI types were not available |
 | `Makefile/CM7/Makefile` | Added the driver sources and the HAL SPI sources | They were not being built |
 | `CM7/Core/Src/stm32h7xx_hal_msp.c` | `HAL_SPI_MspInit` for both buses (in `USER CODE BEGIN 0`), kernel clock CKPER (HSI, 64 MHz) | The default source is PLL1Q, but the PLLs are off |
-| `CM7/Core/Src/main.c` | Start-up calls and a 1 kHz sampling loop, inside `USER CODE` blocks | |
+| `CM7/Core/Src/main.c` | LED and collection init, and the sleep/poll loop, inside `USER CODE` blocks | |
+
+TIM6 is set up through its registers in `daq_collect.c`, not through CubeMX. HAL TIM is not enabled in the generated config, and this way the `.ioc` file is left as it is.
 
 ## Not done yet
 
-- SD card logging. `daq_sample` is only visible through a debugger.
-- Converting counts to temperature, pressure and force. This needs the amplifier gains, references and sensor calibrations. `ads7066_to_volts()` converts counts to volts.
-- Moving the CPU off the 64 MHz HSI. The PLLs are off. This is enough for 1 kHz, but it is not a precise clock.
-- The SPI peripherals and their pins are not in `daq4_firmware.ioc`.
-
-## Check on hardware or against the schematic
-
-- **`read_us_max`** should be well under 1000 µs. The estimate is about 150 µs for both ADCs, but HAL overhead has not been measured.
-- **MCU power (not decided yet):** `SystemClock_Config` uses `PWR_DIRECT_SMPS_SUPPLY` (CubeMX setting). Change it in CubeMX if the board uses the LDO. A wrong setting can stop the MCU from starting.
-- **Analog range:** every amplifier output must stay within 0-2.5 V, the internal reference range. Anything above reads as full scale. Also, the REF pins must have only a 1-10 µF capacitor, with no external reference.
-- **Input drive:** the datasheet (section 8.2) recommends an amplifier and an RC charge-kickback filter in front of each input.
-
-## Regenerating from CubeMX
-
-`daq4_firmware.ioc` was not changed. It has no SPI peripherals or pins, so there is no `MX_GPIO_Init()`. That's fine: `spi_bus_init()` sets up the chip select pins, and `HAL_SPI_MspInit()` sets up the SCK/MISO/MOSI pins and clocks, all from `daq_board.h`. Regenerating will keep the code inside `USER CODE` blocks. It will probably overwrite the Makefile sources and the SPI module setting in `stm32h7xx_hal_conf.h`. To prevent that, enable SPI1 and SPI2 in CubeMX once the pin map is decided, and set the chip select pins as plain GPIO outputs. If CubeMX then generates its own `HAL_SPI_MspInit`, delete the one in `USER CODE BEGIN 0` of `stm32h7xx_hal_msp.c`.
-
-## Testing so far
-
-- All CM7 sources (and `stm32h7xx_hal_spi.c`) pass a clang type-check for Cortex-M7 against this project's HAL headers, with `-Wall -Wextra -Wconversion` and `DAQ_BOARD_PINS_CONFIRMED` defined, and produce no warnings. Without that define, the build stops with the intended `#error`.
-- `ads7066.c` passed host tests against a simulated ADS7066 that models the register protocol, reset, the test pattern, auto-sequencing and channel IDs. The file is identical here. The tests are not in the repo.
-- **Not tested:** a full `arm-none-eabi-gcc` build and link, `spi_bus.c`, the `main.c` loop timing, and anything on hardware.
+- Unit conversion (#52): needs the amplifier gains and sensor calibrations. `ads7066_to_volts()` and `ads1235_to_volts()` give volts.
+- Inter-core communication (#53), SD card serialization (#54), logging (#55), POST (#56).
+- Not tried yet: ADS1235 CRC mode, and DMA for the SPI reads.

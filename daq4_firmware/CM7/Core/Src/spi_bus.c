@@ -7,36 +7,42 @@
 
 #define SPI_BUS_TIMEOUT_MS 2U
 
-/* The kernel clock is 64 MHz (HSI via CKPER, see HAL_SPI_MspInit), so /4 gives 16 MHz.
-   In SPI mode 0 the ADS7066 changes SDO on the falling edge and the MCU samples on
-   the next rising edge, half a clock later. The ADS7066 needs up to 16 ns
-   (tD_CKDO). At 16 MHz half a clock is 31 ns. At 32 MHz it would be 15.6 ns, which is too short. */
-#define SPI_BUS_PRESCALER SPI_BAUDRATEPRESCALER_4
+/* The kernel clock is 64 MHz (HSI via CKPER, see HAL_SPI_MspInit).
+   ADS7066: /4 = 16 MHz. In SPI mode 0 it changes SDO on the falling edge and the MCU
+   samples on the next rising edge, half a clock later. The ADS7066 needs up to 16 ns
+   (tD_CKDO). At 16 MHz half a clock is 31 ns. At 32 MHz it would be 15.6 ns, too short.
+   ADS1235: /8 = 8 MHz. Its minimum SCLK period is 97 ns (SBAS824 section 6.6), so
+   16 MHz is too fast. It uses SPI mode 1 (section 8.5.1), and its output is valid
+   40 ns after the rising edge (tp(SCDO1)), well inside the 62.5 ns half clock. */
 
 typedef struct
 {
   SPI_TypeDef *instance;
   GPIO_TypeDef *cs_port;
   uint16_t cs_pin;
+  uint32_t clk_phase; /* SPI_PHASE_1EDGE: mode 0, SPI_PHASE_2EDGE: mode 1 (CPOL = 0 for both) */
+  uint32_t prescaler;
 } spi_bus_dev_cfg_t;
 
 static const spi_bus_dev_cfg_t dev_cfg[SPI_BUS_DEV_COUNT] = {
-  [SPI_BUS_DEV_TC_ADC] = {DAQ_SPI_TC_INSTANCE, DAQ_CS_TC_PORT, DAQ_CS_TC_PIN},
-  [SPI_BUS_DEV_PT_ADC] = {DAQ_SPI_PT_INSTANCE, DAQ_CS_PT_PORT, DAQ_CS_PT_PIN},
+  [SPI_BUS_DEV_TC_ADC] = {DAQ_SPI_TC_INSTANCE, DAQ_CS_TC_PORT, DAQ_CS_TC_PIN,
+                          SPI_PHASE_1EDGE, SPI_BAUDRATEPRESCALER_4},
+  [SPI_BUS_DEV_LCPT_ADC] = {DAQ_SPI_LCPT_INSTANCE, DAQ_CS_LCPT_PORT, DAQ_CS_LCPT_PIN,
+                            SPI_PHASE_2EDGE, SPI_BAUDRATEPRESCALER_8},
 };
 
 static SPI_HandleTypeDef hspi[SPI_BUS_DEV_COUNT];
 
-static HAL_StatusTypeDef spi_bus_init_one(SPI_HandleTypeDef *h, SPI_TypeDef *instance)
+static HAL_StatusTypeDef spi_bus_init_one(SPI_HandleTypeDef *h, const spi_bus_dev_cfg_t *cfg)
 {
-  h->Instance = instance;
+  h->Instance = cfg->instance;
   h->Init.Mode = SPI_MODE_MASTER;
   h->Init.Direction = SPI_DIRECTION_2LINES;
   h->Init.DataSize = SPI_DATASIZE_8BIT;
-  h->Init.CLKPolarity = SPI_POLARITY_LOW; /* mode 0, the ADS7066 power-up default */
-  h->Init.CLKPhase = SPI_PHASE_1EDGE;
+  h->Init.CLKPolarity = SPI_POLARITY_LOW;
+  h->Init.CLKPhase = cfg->clk_phase;
   h->Init.NSS = SPI_NSS_SOFT;
-  h->Init.BaudRatePrescaler = SPI_BUS_PRESCALER;
+  h->Init.BaudRatePrescaler = cfg->prescaler;
   h->Init.FirstBit = SPI_FIRSTBIT_MSB;
   h->Init.TIMode = SPI_TIMODE_DISABLE;
   h->Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
@@ -72,7 +78,7 @@ HAL_StatusTypeDef spi_bus_init(void)
 
   for (int i = 0; i < SPI_BUS_DEV_COUNT; i++)
   {
-    HAL_StatusTypeDef status = spi_bus_init_one(&hspi[i], dev_cfg[i].instance);
+    HAL_StatusTypeDef status = spi_bus_init_one(&hspi[i], &dev_cfg[i]);
     if (status != HAL_OK)
     {
       return status;
