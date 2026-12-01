@@ -42,6 +42,7 @@ C_SOURCES =  \
 ../../CM7/Core/Src/spi_bus.c \
 ../../CM7/Core/Src/daq_timing.c \
 ../../CM7/Core/Src/ads7066.c \
+../../CM7/Core/Src/ads1235.c \
 ../../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_spi.c \
 ../../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_spi_ex.c \
 ../../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_cortex.c \

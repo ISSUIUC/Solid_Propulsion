@@ -17,6 +17,10 @@ The work is tracked in issue #49 (DAQ4 Firmware Implementation) and its sub-issu
 
 Requirements (issue #49): 3.3 V logic, every channel sampled at 500 Hz.
 
+The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); its logic supply (DVDD) is 3.3 V. RESET and PWDN are tied to 3.3 V and CLKIN to ground, because the firmware controls it by SPI commands only.
+
+> **Hardware issue:** the ADS1235 START pin (pin 9) is marked no-connect in the schematic. The datasheet (SBAS824 section 9.1.3) says never to float digital inputs, and to tie START to DGND for command control. A floating START can start conversions at random, which would show up as not-ready errors or bad readings. It should be tied to GND.
+
 ## Files (`CM7/Core/`)
 
 | Files | What it does |
@@ -25,6 +29,7 @@ Requirements (issue #49): 3.3 V logic, every channel sampled at 500 Hz.
 | `Src/spi_bus.c`, `Inc/spi_bus.h` | Two SPI buses, one ADC each, software chip selects. Mode and clock per device |
 | `Src/ads7066.c`, `Inc/ads7066.h` | ADS7066 driver |
 | `Src/daq_timing.c`, `Inc/daq_timing.h` | DWT cycle counter: µs delays and timing |
+| `Src/ads1235.c`, `Inc/ads1235.h` | ADS1235 driver |
 
 ### ADS7066 driver
 
@@ -33,6 +38,23 @@ Written from the TI datasheet SBAS928C (September 2023).
 - **Reads:** 9 frames of 24 bits: the stale first result is discarded, and the next 8 are one conversion per channel. The driver checks each result's channel ID.
 - **SPI:** mode 0 at 16 MHz, because 32 MHz would break the 16 ns SDO timing (`tD_CKDO`).
 - **Range:** internal 2.5 V reference, 0-2.5 V input range. AVDD is 5 V, so the 0-5 V range is possible if the thermocouple amps can output more than 2.5 V (`TODO(schematic)`).
+
+### ADS1235 driver
+
+Written from the TI datasheet SBAS824 (October 2018); the comments cite its sections.
+- **SPI:** mode 1 at 8 MHz. Its minimum SCLK period is 97 ns, so 16 MHz is too fast. CRC is off. Every command checks that the ADC echoes the command byte, which catches a missing part or a framing error.
+- **Init:** RESET command, then a check that the ID register reads device ID `0xC` and that the STATUS RESET flag is set, which it then clears. It sets pulse (one-shot) conversion, the data rate and filter, a 50 µs start delay for PGA settling, and the STATUS byte on every result. Every write is read back to confirm it.
+- **Reads:** `ads1235_start()` writes the gain and input mux only when they change, then sends START. `ads1235_read()` returns `HAL_BUSY` if the STATUS DRDY bit says there is no new data, and `HAL_ERROR` on a PGA or reference alarm, so stale or saturated data are never reported as good.
+- **PGA bypass:** `ADS1235_GAIN_1_BYPASS` for signals measured against ground. In PGA mode both inputs must stay 0.3 V inside the supplies.
+
+ADS1235 wiring (schematic):
+
+| Input | Net | Firmware |
+| --- | --- | --- |
+| AIN0, AIN1 | +5 V (unused, tied to AVDD as the datasheet recommends) | never used |
+| AIN2 / AIN3 | PT_IN / PT_GND (J3: +5 V, GND, signal) | pressure: AIN2 vs AIN3, PGA bypassed (signal is ground-referenced), 0-5 V |
+| AIN4 / AIN5 | LC_SIG+ / LC_SIG- (J4) | load cell: differential, gain 128 (+/-39 mV) |
+| REFP0 / REFN0 | LC_EXC+ / LC_EXC- | reference for both, so readings are ratiometric |
 
 ## Pin map
 
@@ -62,5 +84,5 @@ Needs `arm-none-eabi-gcc` (e.g. `brew install --cask gcc-arm-embedded`). Run `ma
 
 ## Not done yet
 
-- ADS1235 driver and data collection (#51).
+- Data collection loop (#51).
 - Unit conversion (#52), inter-core communication (#53), SD card serialization (#54), logging (#55), POST (#56).
