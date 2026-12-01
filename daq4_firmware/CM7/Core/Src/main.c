@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "daq_collect.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,7 +54,9 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+/* Bring-up only: the latest sample, for the debugger. Data processing (#52) and
+   inter-core communication (#53) will consume samples here. */
+daq_raw_sample_t daq_latest_sample;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -136,7 +138,7 @@ Error_Handler();
 
   /* Initialize all configured peripherals */
   /* USER CODE BEGIN 2 */
-
+  daq_collect_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -146,6 +148,13 @@ Error_Handler();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    daq_raw_sample_t sample;
+
+    daq_collect_wait();
+    if (daq_collect_poll(&sample))
+    {
+      daq_latest_sample = sample; /* TODO(#52, #53): process and hand to the M4 */
+    }
   }
   /* USER CODE END 3 */
 }

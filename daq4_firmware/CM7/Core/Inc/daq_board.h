@@ -6,12 +6,24 @@
   *   Load cell + pressure transducer ADC: TI ADS1235 (24-bit, PGA)     -> SPI2
   *
   * Both buses use the standard AF5 pins for SPI1 and SPI2.
+  *
+  * DAQ_BOARD_PINS_CONFIRMED is a safety switch. At 0 the firmware still builds (main
+  * must always compile), but it never touches the SPI or chip select pins, and the
+  * collection loop reports every sample as invalid.
   */
 #ifndef DAQ_BOARD_H
 #define DAQ_BOARD_H
 
 #include "stm32h7xx_hal.h"
 #include "ads1235.h"
+
+#ifndef DAQ_BOARD_PINS_CONFIRMED
+#define DAQ_BOARD_PINS_CONFIRMED 1 /* SPI pins below match the schematic */
+#endif
+
+#if !DAQ_BOARD_PINS_CONFIRMED
+#warning "DAQ_BOARD_PINS_CONFIRMED is 0: ADCs are disabled"
+#endif
 
 /* ---- Bus A: thermocouple ADC (ADS7066), schematic nets T_ADC_* ---------------
    PA4 T_ADC_CS, PA5 T_ADC_SCK, PA6 T_ADC_MISO, PA7 T_ADC_MOSI */
@@ -101,5 +113,17 @@
 #define DAQ_PT_AINP   ADS1235_MUX_AIN2
 #define DAQ_PT_AINN   ADS1235_MUX_AIN3
 #define DAQ_PT_GAIN   ADS1235_GAIN_1_BYPASS
+
+/* ---- Start / stop buttons (schematic) ----------------------------------------
+   PA9 starts a recording, PA10 stops it (issue #51). PA9 is EXTI9 (EXTI9_5_IRQn) and
+   PA10 is EXTI10 (EXTI15_10_IRQn), so each button has its own interrupt line.
+   TODO(schematic): assumed each button shorts its pin to GND (internal pull-up,
+   falling edge). If the board has external pull-downs and buttons to 3.3 V, set
+   DAQ_BUTTON_ACTIVE_LOW to 0. */
+#define DAQ_BUTTON_START_PORT  GPIOA
+#define DAQ_BUTTON_START_PIN   GPIO_PIN_9
+#define DAQ_BUTTON_STOP_PORT   GPIOA
+#define DAQ_BUTTON_STOP_PIN    GPIO_PIN_10
+#define DAQ_BUTTON_ACTIVE_LOW  1
 
 #endif /* DAQ_BOARD_H */
