@@ -11,6 +11,7 @@
 #define DAQ_BOARD_H
 
 #include "stm32h7xx_hal.h"
+#include "ads1235.h"
 
 /* ---- Bus A: thermocouple ADC (ADS7066), schematic nets T_ADC_* ---------------
    PA4 T_ADC_CS, PA5 T_ADC_SCK, PA6 T_ADC_MISO, PA7 T_ADC_MOSI */
@@ -63,5 +64,42 @@
    TODO(schematic): confirm the amp output range. */
 #define DAQ_ADC_TC_INTERNAL_REF  1
 #define DAQ_ADC_TC_VREF_V        2.5f
+
+/* ---- Load cell / pressure transducer ADC (ADS1235, IC1) ---------------------
+   Control pins (schematic): RESET and PWDN tied to +3V3, CLKIN to GND (internal
+   oscillator), DRDY unconnected (the driver polls the STATUS byte).
+   HARDWARE ISSUE: START (pin 9) is marked no-connect. SBAS824 section 9.1.3 says never
+   float digital inputs, and to tie START to DGND for command control. A floating
+   START can start or restart conversions at random. Until the board ties it low,
+   expect occasional ADS1235 not-ready or bad readings.
+
+   Reference (schematic): REFP0 = LC_EXC+ and REFN0 = LC_EXC- through 100 ohm RC
+   filters. The load cell excitation (+5 V / GNDA on J4) is the reference, so the
+   reading is ratiometric: excitation drift cancels. The pressure transducer is powered
+   from the same +5 V (J3), so a ratiometric PT output also tracks it.
+   AVDD = +5 V (the part needs 4.75-5.25 V, SBAS824 section 10). VREF is the nominal
+   excitation; the reference alarm (REFL_ALM) flags it if it is missing. */
+#define DAQ_ADC_LCPT_REF     ADS1235_REF_REFP0_N0
+#define DAQ_ADC_LCPT_VREF_V  5.0f
+
+/* ADS1235 inputs (schematic, 2026-11-30):
+     AIN0, AIN1  unused, tied to +5 V (AVDD) as SBAS824 section 9.1.3 recommends.
+                 Never use them as GPIO or as the REFP1/REFN1 reference.
+     AIN2        PT_IN  (J3 pin 3, pressure transducer signal)
+     AIN3        PT_GND (J3 pin 2, GNDA)
+     AIN4        LC_SIG+ (J4 pin 3) through 100 ohm, 1 nF differential filter
+     AIN5        LC_SIG- (J4 pin 4) through 100 ohm
+   Load cell: differential bridge output, about 2 mV/V, so ~10 mV full scale at 5 V
+   excitation. Gain 128 gives +/-39 mV, and the ~2.5 V common mode is well inside the
+   PGA range.
+   Pressure transducer: 3-wire (+5 V, GND, signal). The signal is measured against
+   ground, so the PGA must be bypassed: in PGA mode both inputs must stay 0.3 V above
+   AVSS (section 8.3.2.1). Bypass gives the full 0-5 V range at gain 1. */
+#define DAQ_LC_AINP   ADS1235_MUX_AIN4
+#define DAQ_LC_AINN   ADS1235_MUX_AIN5
+#define DAQ_LC_GAIN   ADS1235_GAIN_128
+#define DAQ_PT_AINP   ADS1235_MUX_AIN2
+#define DAQ_PT_AINN   ADS1235_MUX_AIN3
+#define DAQ_PT_GAIN   ADS1235_GAIN_1_BYPASS
 
 #endif /* DAQ_BOARD_H */
