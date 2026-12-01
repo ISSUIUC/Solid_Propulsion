@@ -43,6 +43,10 @@ typedef struct {
 
 `DAQ_BOARD_PINS_CONFIRMED` (in `daq_board.h`, now 1) is a safety switch. At 0 the firmware still builds, but it never touches the SPI pins, and every sample is marked invalid.
 
+## Status LEDs
+
+Bring-up item from #49. Green (PB1) is steady when idle and blinks at 1 Hz while recording. Red (PB2) is on if an ADC failed init (see `daq_collect_stats`).
+
 ## Files (`CM7/Core/`)
 
 | Files | What it does |
@@ -53,6 +57,7 @@ typedef struct {
 | `Src/daq_timing.c`, `Inc/daq_timing.h` | DWT cycle counter: µs delays and timing |
 | `Src/ads1235.c`, `Inc/ads1235.h` | ADS1235 driver |
 | `Src/daq_collect.c`, `Inc/daq_collect.h` | Timer tick, sensor read schedule, sample assembly, start/stop buttons, counters |
+| `Src/daq_led.c`, `Inc/daq_led.h` | Status LEDs |
 
 ### ADS7066 driver
 
@@ -91,6 +96,7 @@ From the schematic (2026-11-30), set in `CM7/Core/Inc/daq_board.h`:
 | SD_DET | PC7 | GPIO input (M4, #54) |
 | SD_D0 / D1 / D2 / D3 / CLK / CMD | PC8 / PC9 / PC10 / PC11 / PC12 / PD2 | SDMMC1 (M4, #54) |
 | Start / stop button | PA9 / PA10 | EXTI9 / EXTI10 interrupts, internal pull-up, falling edge (assumes the button shorts to GND, `TODO(schematic)`) |
+| LED green / red | PB1 / PB2 | GPIO output (assumed active high, `TODO(schematic)`) |
 
 Suggestion: set SYS → Debug to Serial Wire in `daq4_firmware.ioc` so CubeMX keeps PA13/PA14 reserved.
 
@@ -105,7 +111,7 @@ Needs `arm-none-eabi-gcc` (e.g. `brew install --cask gcc-arm-embedded`). Run `ma
 | `CM7/Core/Inc/stm32h7xx_hal_conf.h` | Enabled `HAL_SPI_MODULE_ENABLED` | SPI types were not available |
 | `Makefile/CM7/Makefile` | Added the new sources and the HAL SPI sources | They were not being built |
 | `CM7/Core/Src/stm32h7xx_hal_msp.c` | `HAL_SPI_MspInit` for both buses (in `USER CODE BEGIN 0`), kernel clock CKPER (HSI, 64 MHz) | The default source is PLL1Q, but the PLLs are off |
-| `CM7/Core/Src/main.c` | Collection init and the sleep/poll loop, inside `USER CODE` blocks | |
+| `CM7/Core/Src/main.c` | LED and collection init, and the sleep/poll loop, inside `USER CODE` blocks | |
 
 TIM6 and the button interrupts are set up in code (`daq_collect.c`), not through CubeMX. HAL TIM is not enabled in the generated config, and this way the `.ioc` file is left as it is.
 

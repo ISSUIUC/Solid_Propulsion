@@ -126,4 +126,13 @@
 #define DAQ_BUTTON_STOP_PIN    GPIO_PIN_10
 #define DAQ_BUTTON_ACTIVE_LOW  1
 
+/* ---- Status LEDs (schematic) ------------------------------------------------
+   TODO(schematic): assumed active high (pin high = LED on); flip DAQ_LED_ON if the
+   LEDs are wired to 3.3 V through the resistor instead. */
+#define DAQ_LED_GREEN_PORT  GPIOB
+#define DAQ_LED_GREEN_PIN   GPIO_PIN_1
+#define DAQ_LED_RED_PORT    GPIOB
+#define DAQ_LED_RED_PIN     GPIO_PIN_2
+#define DAQ_LED_ON          GPIO_PIN_SET
+
 #endif /* DAQ_BOARD_H */

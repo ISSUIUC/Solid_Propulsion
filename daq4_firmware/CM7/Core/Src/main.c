@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "daq_collect.h"
+#include "daq_led.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -138,7 +139,9 @@ Error_Handler();
 
   /* Initialize all configured peripherals */
   /* USER CODE BEGIN 2 */
+  daq_led_init();
   daq_collect_init();
+  daq_led_set(DAQ_LED_RED, (daq_collect_stats.tc_init != HAL_OK) || (daq_collect_stats.lcpt_init != HAL_OK));
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -154,6 +157,14 @@ Error_Handler();
     if (daq_collect_poll(&sample))
     {
       daq_latest_sample = sample; /* TODO(#52, #53): process and hand to the M4 */
+      if ((sample.seq % (DAQ_SAMPLE_RATE_HZ / 2U)) == 0U)
+      {
+        daq_led_toggle(DAQ_LED_GREEN); /* 1 Hz blink: recording */
+      }
+    }
+    else if (!daq_collect_stats.recording)
+    {
+      daq_led_set(DAQ_LED_GREEN, true); /* steady: running, not recording */
     }
   }
   /* USER CODE END 3 */
