@@ -21,6 +21,28 @@ The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); i
 
 > **Hardware issue:** the ADS1235 START pin (pin 9) is marked no-connect in the schematic. The datasheet (SBAS824 section 9.1.3) says never to float digital inputs, and to tie START to DGND for command control. A floating START can start conversions at random, which would show up as not-ready errors or bad readings. It should be tied to GND.
 
+## Data collection (issue #51)
+
+As issue #49 describes, a timer interrupt (TIM6) only raises a flag, and the main loop sleeps in `WFI` until the flag is set.
+
+The timer runs at 1 kHz, twice the sample rate, because one ADS1235 serves two sensors. On each tick the firmware reads the ADS1235 result for one input, then switches to the other input and starts a conversion. Each conversion has the full 1 ms tick to settle. At 2400 SPS with the sinc1 filter it takes 0.841 ms (SBAS824 Table 6), and a build-time check enforces this. On every second tick it also reads all 8 ADS7066 channels and hands out one complete `daq_raw_sample_t`. So all channels are sampled at 500 Hz. Within a sample, the load cell value is 1 ms older than the others.
+
+```c
+typedef struct {
+  uint32_t seq;           // sample number in this recording, 500 per second
+  uint16_t tc_raw[8];     // ADS7066 codes, tc_raw[i] = thermocouple i+1
+  int32_t loadcell_raw;   // ADS1235 codes
+  int32_t pressure_raw;
+  uint8_t valid;          // DAQ_VALID_TC / _LOADCELL / _PRESSURE: set when read fresh this sample
+} daq_raw_sample_t;
+```
+
+**Recording:** the start button (PA9) and the stop button (PA10) each raise an interrupt that only sets a request flag, with a 50 ms debounce. Sampling runs all the time, so the ADS1235 alternation stays in step. Samples are handed out only while recording, and `seq` restarts at 0 for each recording. Requests take effect between samples, and stop wins if both were pressed.
+
+`main.c` keeps the latest sample in `daq_latest_sample`. Data processing (#52) and inter-core communication (#53) will take samples from there. The counters in `daq_collect_stats` are for bring-up and the future power-on self-test (#56): samples, overruns, read errors per sensor, the ADS1235 STATUS byte, the longest tick in µs, and each ADC's init result.
+
+`DAQ_BOARD_PINS_CONFIRMED` (in `daq_board.h`, now 1) is a safety switch. At 0 the firmware still builds, but it never touches the SPI pins, and every sample is marked invalid.
+
 ## Files (`CM7/Core/`)
 
 | Files | What it does |
@@ -30,6 +52,7 @@ The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); i
 | `Src/ads7066.c`, `Inc/ads7066.h` | ADS7066 driver |
 | `Src/daq_timing.c`, `Inc/daq_timing.h` | DWT cycle counter: µs delays and timing |
 | `Src/ads1235.c`, `Inc/ads1235.h` | ADS1235 driver |
+| `Src/daq_collect.c`, `Inc/daq_collect.h` | Timer tick, sensor read schedule, sample assembly, start/stop buttons, counters |
 
 ### ADS7066 driver
 
@@ -67,6 +90,7 @@ From the schematic (2026-11-30), set in `CM7/Core/Inc/daq_board.h`:
 | SWDIO / SWCLK | PA13 / PA14 | SWD programming; left at their reset function, never reconfigured |
 | SD_DET | PC7 | GPIO input (M4, #54) |
 | SD_D0 / D1 / D2 / D3 / CLK / CMD | PC8 / PC9 / PC10 / PC11 / PC12 / PD2 | SDMMC1 (M4, #54) |
+| Start / stop button | PA9 / PA10 | EXTI9 / EXTI10 interrupts, internal pull-up, falling edge (assumes the button shorts to GND, `TODO(schematic)`) |
 
 Suggestion: set SYS → Debug to Serial Wire in `daq4_firmware.ioc` so CubeMX keeps PA13/PA14 reserved.
 
@@ -81,8 +105,10 @@ Needs `arm-none-eabi-gcc` (e.g. `brew install --cask gcc-arm-embedded`). Run `ma
 | `CM7/Core/Inc/stm32h7xx_hal_conf.h` | Enabled `HAL_SPI_MODULE_ENABLED` | SPI types were not available |
 | `Makefile/CM7/Makefile` | Added the new sources and the HAL SPI sources | They were not being built |
 | `CM7/Core/Src/stm32h7xx_hal_msp.c` | `HAL_SPI_MspInit` for both buses (in `USER CODE BEGIN 0`), kernel clock CKPER (HSI, 64 MHz) | The default source is PLL1Q, but the PLLs are off |
+| `CM7/Core/Src/main.c` | Collection init and the sleep/poll loop, inside `USER CODE` blocks | |
+
+TIM6 and the button interrupts are set up in code (`daq_collect.c`), not through CubeMX. HAL TIM is not enabled in the generated config, and this way the `.ioc` file is left as it is.
 
 ## Not done yet
 
-- Data collection loop (#51).
 - Unit conversion (#52), inter-core communication (#53), SD card serialization (#54), logging (#55), POST (#56).
