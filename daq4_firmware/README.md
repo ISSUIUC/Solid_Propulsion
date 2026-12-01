@@ -12,13 +12,15 @@ The work is tracked in issue #49 (DAQ4 Firmware Implementation) and its sub-issu
 | --- | --- |
 | STM32H745IIT6 | Microcontroller |
 | 8 thermocouple amplifiers | Feed the thermocouple ADC |
-| TI ADS7066IYBHT (SPI1) | Thermocouple ADC: 8 channels, 16 bit, internal 2.5 V reference (input range 0-2.5 V) |
+| TI ADS7066 (SPI1) | Thermocouple ADC: AIN0-AIN7 = Thermo 1-8, 16 bit, AVDD 5 V, internal 2.5 V reference (input range 0-2.5 V) |
 | TI ADS1235 (SPI2) | Load cell + pressure transducer ADC: 24 bit, PGA (gain 1/64/128), multiplexed between the two sensors |
 | SD card | Logging (no firmware yet) |
 
 Requirements (issue #49): 3.3 V logic, every channel sampled at 500 Hz.
 
-The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); its logic supply (DVDD) is 3.3 V. Its START pin must be tied low, RESET high and CLKIN to ground, because the firmware controls it by SPI commands only.
+The ADS1235 runs from the board's 5 V analog supply (AVDD, needs 4.75-5.25 V); its logic supply (DVDD) is 3.3 V. RESET and PWDN are tied to 3.3 V and CLKIN to ground, because the firmware controls it by SPI commands only.
+
+> **Hardware issue:** the ADS1235 START pin (pin 9) is marked no-connect in the schematic. The datasheet (SBAS824 section 9.1.3) says never to float digital inputs, and to tie START to DGND for command control. A floating START can start conversions at random, which would show up as not-ready errors or bad readings. It should be tied to GND.
 
 ## Data collection (issue #51)
 
@@ -58,7 +60,7 @@ Written from the TI datasheet SBAS824 (October 2018); the comments cite its sect
 - **SPI:** mode 1 at 8 MHz. Its minimum SCLK period is 97 ns, so 16 MHz is too fast. CRC is off. Every command checks that the ADC echoes the command byte, which catches a missing part or a framing error.
 - **Init:** RESET command, then a check that the ID register reads device ID `0xC` and that the STATUS RESET flag is set, which it then clears. It sets pulse (one-shot) conversion, 2400 SPS, sinc1, a 50 µs start delay for PGA settling, and the STATUS byte on every result. Every write is read back to confirm it.
 - **Reads:** `ads1235_start()` writes the gain and input mux only when they change, then sends START. `ads1235_read()` returns `HAL_BUSY` if the STATUS DRDY bit says there is no new data, and `HAL_ERROR` on a PGA or reference alarm, so stale or saturated data are never reported as good.
-- **Reference:** ratiometric (AVDD-AVSS) by default, correct for a sensor excited from the same 5 V.
+- **Reference:** REFP0/REFN0, wired to the load cell excitation (LC_EXC+/-), so readings are ratiometric.
 - **PGA bypass:** `ADS1235_GAIN_1_BYPASS` for signals measured against ground. In PGA mode both inputs must stay 0.3 V inside the supplies.
 
 ### ADS7066 driver
@@ -83,7 +85,14 @@ From the schematic (2026-11-30), set in `CM7/Core/Inc/daq_board.h`:
 | SD_CMD | PD2 | SDMMC1 (M4, #54) |
 | Start / stop button | PA9 / PA10 | EXTI9 / EXTI10 interrupts, internal pull-up, falling edge (assumes the button shorts to GND, `TODO(schematic)`) |
 
-ADS1235 wiring: AIN0 and AIN1 are tied to +5 V (excitation), AIN2 is a sensor signal and AIN3 is ground. Still `TODO(schematic)`: which sensor is on AIN2 and where the other one is wired. `DAQ_LC_*` and `DAQ_PT_*` are placeholders until then.
+ADS1235 inputs (schematic):
+
+| Input | Net | Firmware |
+| --- | --- | --- |
+| AIN0, AIN1 | +5 V (unused, tied to AVDD as the datasheet recommends) | never used |
+| AIN2 / AIN3 | PT_IN / PT_GND (J3: +5 V, GND, signal) | pressure: AIN2 vs AIN3, PGA bypassed (signal is ground-referenced), 0-5 V |
+| AIN4 / AIN5 | LC_SIG+ / LC_SIG- (J4) | load cell: differential, gain 128 (+/-39 mV) |
+| REFP0 / REFN0 | LC_EXC+ / LC_EXC- | reference for both |
 
 `DAQ_BOARD_PINS_CONFIRMED` (now 1) is a safety switch. At 0 the firmware still builds, but it never touches the SPI pins, and every sample is marked invalid.
 

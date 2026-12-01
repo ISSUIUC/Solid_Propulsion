@@ -12,7 +12,8 @@
  * still builds (main must always compile) but never touches the SPI or chip select
  * pins, and the collection loop reports every sample as invalid.
  *
- * Still TODO(schematic): which sensor is on each ADS1235 input (see below).
+ * ADC wiring below is from the schematic (2026-11-30). Hardware issue: the ADS1235
+ * START pin is unconnected (see Bus B).
  */
 #ifndef DAQ_BOARD_H
 #define DAQ_BOARD_H
@@ -44,8 +45,12 @@
 
 /* ---- Bus B: load cell + pressure transducer ADC (ADS1235), nets PTLC_ADC_* --
    PB12 PTLC_ADC_CS, PB13 PTLC_ADC_SCK, PB14 PTLC_ADC_MISO, PB15 PTLC_ADC_MOSI.
-   The driver uses commands only, so the ADS1235 START pin must be tied low, RESET
-   tied high and CLKIN to DGND. DRDY is not used (the driver polls the STATUS byte). */
+   The driver uses commands only. Schematic (IC1): RESET and PWDN tied to +3V3, CLKIN to
+   GND (internal oscillator), DRDY unconnected (the driver polls the STATUS byte).
+   HARDWARE ISSUE: START (pin 9) is marked no-connect. SBAS824 section 9.1.3 says never
+   float digital inputs, and to tie START to DGND for command control. A floating
+   START can start or restart conversions at random. Until the board ties it low,
+   expect occasional ADS1235 not-ready or bad readings. */
 #define DAQ_SPI_LCPT_INSTANCE   SPI2
 #define DAQ_SPI_LCPT_CLK_ENABLE() __HAL_RCC_SPI2_CLK_ENABLE()
 #define DAQ_SPI_LCPT_AF         GPIO_AF5_SPI2
@@ -58,36 +63,45 @@
 #define DAQ_CS_LCPT_PORT        GPIOB /* software chip select, active low */
 #define DAQ_CS_LCPT_PIN         GPIO_PIN_12
 
-/* ---- Thermocouple ADC reference ---------------------------------------------
-   Decided 2026-11-05: the ADS7066 uses its internal 2.5 V reference. The input range
-   is 0 V to VREF (2.5 V) (RANGE = 0). The 2x VREF range (5 V) is not usable with a
-   3.3 V supply, because an input must stay below AVDD + 0.3 V. Anything above 2.5 V
-   reads as full scale. The REF pin needs only a 1-10 uF capacitor to GND
-   (SBAS928C section 7.3.2.2), with no external reference connected. */
+/* ---- Thermocouple ADC (ADS7066, IC2) ----------------------------------------
+   Channels: AIN0..AIN7 = "Thermo 1".."Thermo 8", so tc_raw[i] is thermocouple i+1.
+   Schematic: AVDD = +5 V, DVDD = +3V3, REF has a 1 uF capacitor to GNDA only, so it uses
+   its internal 2.5 V reference. The input range is 0 V to VREF (2.5 V) (RANGE = 0);
+   anything above 2.5 V reads as full scale. AVDD is 5 V, so the 0-5 V (2x VREF)
+   range is possible if the thermocouple amp outputs can exceed 2.5 V.
+   TODO(schematic): confirm the amp output range. */
 #define DAQ_ADC_TC_INTERNAL_REF  1
 #define DAQ_ADC_TC_VREF_V        2.5f
 
-/* ---- Load cell / pressure transducer ADC (ADS1235) --------------------------
-   The ADS1235 has no internal reference. The default is ratiometric (REF = AVDD-AVSS):
-   correct when the load cell bridge is excited from the same 5 V AVDD, since supply
-   drift then cancels. AVDD is 5 V (confirmed 2026-11-30; the part needs 4.75-5.25 V,
-   SBAS824 section 10). */
-#define DAQ_ADC_LCPT_REF     ADS1235_REF_AVDD_AVSS
+/* ---- Load cell / pressure transducer ADC (ADS1235, IC1) ---------------------
+   Reference (schematic): REFP0 = LC_EXC+ and REFN0 = LC_EXC- through 100 ohm RC
+   filters. The load cell excitation (+5 V / GNDA on J4) is the reference, so the
+   reading is ratiometric: excitation drift cancels. The pressure transducer is powered
+   from the same +5 V (J3), so a ratiometric PT output also tracks it.
+   AVDD = +5 V (the part needs 4.75-5.25 V, SBAS824 section 10). VREF is the nominal
+   excitation; the reference alarm (REFL_ALM) flags it if it is missing. */
+#define DAQ_ADC_LCPT_REF     ADS1235_REF_REFP0_N0
 #define DAQ_ADC_LCPT_VREF_V  5.0f
 
-/* ADS1235 inputs. From the schematic (2026-11-30): AIN0 and AIN1 are tied to +5 V
-   (sensor excitation/supply), AIN2 is a sensor signal, AIN3 is ground. AIN0/AIN1
-   must therefore never be used as GPIO or as the REFP1/REFN1 reference.
-   A signal on AIN2 measured against AIN3 (ground) needs ADS1235_GAIN_1_BYPASS: in
-   PGA mode the inputs must stay 0.3 V above ground.
-   TODO(schematic): which sensor is on AIN2, and where the other sensor is wired.
-   The values below are placeholders until then. */
-#define DAQ_LC_AINP   ADS1235_MUX_AIN2
-#define DAQ_LC_AINN   ADS1235_MUX_AIN3
+/* ADS1235 inputs (schematic, 2026-11-30):
+     AIN0, AIN1  unused, tied to +5 V (AVDD) as SBAS824 section 9.1.3 recommends.
+                 Never use them as GPIO or as the REFP1/REFN1 reference.
+     AIN2        PT_IN  (J3 pin 3, pressure transducer signal)
+     AIN3        PT_GND (J3 pin 2, GNDA)
+     AIN4        LC_SIG+ (J4 pin 3) through 100 ohm, 1 nF differential filter
+     AIN5        LC_SIG- (J4 pin 4) through 100 ohm
+   Load cell: differential bridge output, about 2 mV/V, so ~10 mV full scale at 5 V
+   excitation. Gain 128 gives +/-39 mV, and the ~2.5 V common mode is well inside the
+   PGA range.
+   Pressure transducer: 3-wire (+5 V, GND, signal). The signal is measured against
+   ground, so the PGA must be bypassed: in PGA mode both inputs must stay 0.3 V above
+   AVSS (section 8.3.2.1). Bypass gives the full 0-5 V range at gain 1. */
+#define DAQ_LC_AINP   ADS1235_MUX_AIN4
+#define DAQ_LC_AINN   ADS1235_MUX_AIN5
 #define DAQ_LC_GAIN   ADS1235_GAIN_128
-#define DAQ_PT_AINP   ADS1235_MUX_AIN4
-#define DAQ_PT_AINN   ADS1235_MUX_AIN5
-#define DAQ_PT_GAIN   ADS1235_GAIN_1
+#define DAQ_PT_AINP   ADS1235_MUX_AIN2
+#define DAQ_PT_AINN   ADS1235_MUX_AIN3
+#define DAQ_PT_GAIN   ADS1235_GAIN_1_BYPASS
 
 /* Must enable the clock of every port used above */
 #define DAQ_BOARD_GPIO_CLK_ENABLE() \
