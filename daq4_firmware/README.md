@@ -23,6 +23,16 @@ Requirements (issue #49): 3.3 V logic, every channel sampled at 500 Hz.
 | --- | --- |
 | `Inc/daq_board.h` | Pin map and board wiring, from the schematic |
 | `Src/spi_bus.c`, `Inc/spi_bus.h` | Two SPI buses, one ADC each, software chip selects. Mode and clock per device |
+| `Src/ads7066.c`, `Inc/ads7066.h` | ADS7066 driver |
+| `Src/daq_timing.c`, `Inc/daq_timing.h` | DWT cycle counter: µs delays and timing |
+
+### ADS7066 driver
+
+Written from the TI datasheet SBAS928C (September 2023).
+- **Init:** a software reset, then a check that `SYSTEM_STATUS` reads `0x81`. That catches a missing part or a floating MISO line. Next it reads the `0xA5A5` test pattern, which checks the data path, and calibrates the offset. Every configuration write is read back to confirm it.
+- **Reads:** 9 frames of 24 bits: the stale first result is discarded, and the next 8 are one conversion per channel. The driver checks each result's channel ID.
+- **SPI:** mode 0 at 16 MHz, because 32 MHz would break the 16 ns SDO timing (`tD_CKDO`).
+- **Range:** internal 2.5 V reference, 0-2.5 V input range. AVDD is 5 V, so the 0-5 V range is possible if the thermocouple amps can output more than 2.5 V (`TODO(schematic)`).
 
 ## Pin map
 
@@ -52,5 +62,5 @@ Needs `arm-none-eabi-gcc` (e.g. `brew install --cask gcc-arm-embedded`). Run `ma
 
 ## Not done yet
 
-- Sensor drivers and data collection (#51).
+- ADS1235 driver and data collection (#51).
 - Unit conversion (#52), inter-core communication (#53), SD card serialization (#54), logging (#55), POST (#56).

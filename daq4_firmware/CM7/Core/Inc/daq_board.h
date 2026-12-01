@@ -54,4 +54,14 @@
 /* ---- SD card (schematic, for the M4 side, issue #54): SDMMC1 ------------------
    PC7 SD_DET, PC8 SD_D0, PC9 SD_D1, PC10 SD_D2, PC11 SD_D3, PC12 SD_CLK, PD2 SD_CMD. */
 
+/* ---- Thermocouple ADC (ADS7066, IC2) ----------------------------------------
+   Channels: AIN0..AIN7 = "Thermo 1".."Thermo 8", so channel i is thermocouple i+1.
+   Schematic: AVDD = +5 V, DVDD = +3V3, REF has a 1 uF capacitor to GNDA only, so it uses
+   its internal 2.5 V reference. The input range is 0 V to VREF (2.5 V) (RANGE = 0);
+   anything above 2.5 V reads as full scale. AVDD is 5 V, so the 0-5 V (2x VREF)
+   range is possible if the thermocouple amp outputs can exceed 2.5 V.
+   TODO(schematic): confirm the amp output range. */
+#define DAQ_ADC_TC_INTERNAL_REF  1
+#define DAQ_ADC_TC_VREF_V        2.5f
+
 #endif /* DAQ_BOARD_H */
