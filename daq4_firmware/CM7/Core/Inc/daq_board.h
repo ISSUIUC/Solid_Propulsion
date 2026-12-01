@@ -1,0 +1,57 @@
+/**
+  * @file    daq_board.h
+  * @brief   Board wiring for the DAQ (issue #49), from the schematic (2026-11-30).
+  *
+  *   Thermocouple ADC: TI ADS7066 (8 thermocouple amps)                -> SPI1
+  *   Load cell + pressure transducer ADC: TI ADS1235 (24-bit, PGA)     -> SPI2
+  *
+  * Both buses use the standard AF5 pins for SPI1 and SPI2.
+  */
+#ifndef DAQ_BOARD_H
+#define DAQ_BOARD_H
+
+#include "stm32h7xx_hal.h"
+
+/* ---- Bus A: thermocouple ADC (ADS7066), schematic nets T_ADC_* ---------------
+   PA4 T_ADC_CS, PA5 T_ADC_SCK, PA6 T_ADC_MISO, PA7 T_ADC_MOSI */
+#define DAQ_SPI_TC_INSTANCE   SPI1
+#define DAQ_SPI_TC_CLK_ENABLE() __HAL_RCC_SPI1_CLK_ENABLE()
+#define DAQ_SPI_TC_AF         GPIO_AF5_SPI1
+#define DAQ_SPI_TC_SCK_PORT   GPIOA
+#define DAQ_SPI_TC_SCK_PIN    GPIO_PIN_5
+#define DAQ_SPI_TC_MISO_PORT  GPIOA
+#define DAQ_SPI_TC_MISO_PIN   GPIO_PIN_6
+#define DAQ_SPI_TC_MOSI_PORT  GPIOA
+#define DAQ_SPI_TC_MOSI_PIN   GPIO_PIN_7
+#define DAQ_CS_TC_PORT        GPIOA /* software chip select, active low */
+#define DAQ_CS_TC_PIN         GPIO_PIN_4
+
+/* ---- Bus B: load cell + pressure transducer ADC (ADS1235), nets PTLC_ADC_* --
+   PB12 PTLC_ADC_CS, PB13 PTLC_ADC_SCK, PB14 PTLC_ADC_MISO, PB15 PTLC_ADC_MOSI */
+#define DAQ_SPI_LCPT_INSTANCE   SPI2
+#define DAQ_SPI_LCPT_CLK_ENABLE() __HAL_RCC_SPI2_CLK_ENABLE()
+#define DAQ_SPI_LCPT_AF         GPIO_AF5_SPI2
+#define DAQ_SPI_LCPT_SCK_PORT   GPIOB
+#define DAQ_SPI_LCPT_SCK_PIN    GPIO_PIN_13
+#define DAQ_SPI_LCPT_MISO_PORT  GPIOB
+#define DAQ_SPI_LCPT_MISO_PIN   GPIO_PIN_14
+#define DAQ_SPI_LCPT_MOSI_PORT  GPIOB
+#define DAQ_SPI_LCPT_MOSI_PIN   GPIO_PIN_15
+#define DAQ_CS_LCPT_PORT        GPIOB /* software chip select, active low */
+#define DAQ_CS_LCPT_PIN         GPIO_PIN_12
+
+/* Must enable the clock of every port used in this file */
+#define DAQ_BOARD_GPIO_CLK_ENABLE() \
+  do {                              \
+    __HAL_RCC_GPIOA_CLK_ENABLE();   \
+    __HAL_RCC_GPIOB_CLK_ENABLE();   \
+  } while (0)
+
+/* ---- Debug (schematic) ------------------------------------------------------
+   PA13 SWDIO and PA14 SWCLK carry SWD for programming. They are SWD after reset;
+   never reconfigure them, or the board can only be recovered by connect-under-reset. */
+
+/* ---- SD card (schematic, for the M4 side, issue #54): SDMMC1 ------------------
+   PC7 SD_DET, PC8 SD_D0, PC9 SD_D1, PC10 SD_D2, PC11 SD_D3, PC12 SD_CLK, PD2 SD_CMD. */
+
+#endif /* DAQ_BOARD_H */
