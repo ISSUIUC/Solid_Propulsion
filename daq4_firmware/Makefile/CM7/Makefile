@@ -21,6 +21,9 @@ TARGET = daq4_firmware_CM7
 ######################################
 # debug build?
 DEBUG = 1
+# bring-up test code (issue #62, see CM7/Core/Inc/build_flags.h)?
+# `make bringup` is the same as `make BRINGUP=1`.
+BRINGUP ?= 0
 # optimization
 OPT = -Og
 
@@ -28,8 +31,13 @@ OPT = -Og
 #######################################
 # paths
 #######################################
-# Build path
+# Build path. Bring-up builds get their own directory so objects compiled
+# with different flags never get mixed.
+ifeq ($(BRINGUP), 1)
+BUILD_DIR = build_bringup
+else
 BUILD_DIR = build
+endif
 
 ######################################
 # source
@@ -114,7 +122,16 @@ C_DEFS =  \
 -DCORE_CM7 \
 -DUSE_HAL_DRIVER \
 -DSTM32H745xx \
--DUSE_PWR_DIRECT_SMPS_SUPPLY
+-DUSE_PWR_DIRECT_SMPS_SUPPLY \
+-DBRINGUP=$(BRINGUP)
+
+# Optional per-group overrides, e.g. `make bringup THERMO_ADC_BU_TESTS=0`.
+ifdef LCPT_ADC_BU_TESTS
+C_DEFS += -DLCPT_ADC_BU_TESTS=$(LCPT_ADC_BU_TESTS)
+endif
+ifdef THERMO_ADC_BU_TESTS
+C_DEFS += -DTHERMO_ADC_BU_TESTS=$(THERMO_ADC_BU_TESTS)
+endif
 
 
 # AS includes
@@ -170,7 +187,14 @@ vpath %.s $(sort $(dir $(ASM_SOURCES)))
 OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(ASMM_SOURCES:.S=.o)))
 vpath %.S $(sort $(dir $(ASMM_SOURCES)))
 
-$(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR) 
+# Rebuild everything when the -D flags change (e.g. a *_BU_TESTS override),
+# since the objects otherwise only depend on their sources and this Makefile.
+FLAGS_STAMP = $(BUILD_DIR)/c_defs.stamp
+$(FLAGS_STAMP): FORCE | $(BUILD_DIR)
+	@echo '$(C_DEFS)' | cmp -s - $@ || echo '$(C_DEFS)' > $@
+FORCE:
+
+$(BUILD_DIR)/%.o: %.c Makefile $(FLAGS_STAMP) | $(BUILD_DIR) 
 	$(CC) -c $(CFLAGS) -Wa,-a,-ad,-alms=$(BUILD_DIR)/$(notdir $(<:.c=.lst)) $< -o $@
 
 $(BUILD_DIR)/%.o: %.s Makefile | $(BUILD_DIR)
@@ -192,10 +216,18 @@ $(BUILD_DIR):
 	mkdir $@		
 
 #######################################
+# bring-up build
+#######################################
+bringup:
+	$(MAKE) BRINGUP=1 all
+
+.PHONY: all bringup clean FORCE
+
+#######################################
 # clean up
 #######################################
 clean:
-	-rm -fR $(BUILD_DIR)
+	-rm -fR build build_bringup
   
 #######################################
 # dependencies

@@ -21,6 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "build_flags.h"
 
 /* USER CODE END Includes */
 
@@ -146,6 +147,17 @@ Error_Handler();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if BRINGUP
+    /* Bring-up tests only. Built with `make bringup`, never in the normal build. */
+#if LCPT_ADC_BU_TESTS
+    /* ADS1235 (load cell / pressure transducer) tests go here. */
+#endif
+#if THERMO_ADC_BU_TESTS
+    /* ADS7066 (thermocouple) tests go here. */
+#endif
+#else
+    /* Normal firmware loop. */
+#endif
   }
   /* USER CODE END 3 */
 }
