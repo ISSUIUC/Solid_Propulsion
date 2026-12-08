@@ -57,6 +57,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define TC_ADC_CS_Pin GPIO_PIN_4
+#define TC_ADC_CS_GPIO_Port GPIOA
+#define PTLC_ADC_CS_Pin GPIO_PIN_12
+#define PTLC_ADC_CS_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
