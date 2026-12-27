@@ -57,6 +57,8 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define SD_DET_Pin GPIO_PIN_7
+#define SD_DET_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 
